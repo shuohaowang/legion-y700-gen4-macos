@@ -51,7 +51,9 @@ private struct CommandsView: View {
 @MainActor final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
     let model = Model(defaults: ProcessInfo.processInfo.arguments.contains("--self-check") ? nil : .standard)
     lazy var overlay = Overlay(model: model) { [weak self] in
-        MacTarget { [weak self] in self?.setup?.focused == true }
+        MacTarget(weChatCompatibility: self?.model.value.weChatCompatibility == true) { [weak self] in
+            self?.setup?.focused == true
+        }
     }
     var setup: SetupWindow?
     var preferences: (() -> Void)?

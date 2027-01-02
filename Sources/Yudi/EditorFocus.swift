@@ -114,16 +114,101 @@ extension FocusElement {
     }
 }
 
+// A contact keeps one destination, including while the IME switches and while
+// holding delete. Never downgrade a known field to a window during a press.
+struct FocusSession<Element: FocusElement> {
+    private enum Destination: Equatable {
+        case field(Element)
+        case weChatWindow(Element)
+    }
+
+    let application: Element
+    private let initialWindow: Element?
+    private var original: Destination?
+
+    init(application: Element, bundleID: String?, allowWeChat: @autoclosure () -> Bool) {
+        self.application = application
+        if bundleID == "com.tencent.xinWeChat", allowWeChat() {
+            initialWindow = try? application.metadata(kAXFocusedWindowAttribute) as? Element
+        } else {
+            initialWindow = nil
+        }
+    }
+
+    mutating func validate(editor: Bool, chromium: Bool) throws {
+        // The primary voice key follows the modifier with editor=false. Keep
+        // checking the WeChat destination even in that gap.
+        let needsEditor = editor || (initialWindow != nil && original != nil)
+        var focused = try application.metadata(kAXFocusedUIElementAttribute) as? Element
+        if let window = initialWindow {
+            guard try application.metadata(kAXFocusedWindowAttribute) as? Element == window else {
+                throw InputIssue.focus
+            }
+            if focused == nil {
+                focused = try window.metadata(kAXFocusedUIElementAttribute) as? Element
+            }
+            if focused == nil, needsEditor {
+                try checkWeChatWindow(window)
+                try bind(.weChatWindow(window))
+                return
+            }
+        }
+        guard let focused else {
+            if needsEditor { throw InputIssue.editor }
+            return
+        }
+        guard try focused.metadata(kAXSubroleAttribute) as? String != "AXSecureTextField",
+            try focused.metadata(kAXRoleAttribute) as? String != "AXSecureTextField"
+        else { throw InputIssue.secure }
+        guard needsEditor else { return }
+        guard case .editor(let field, let secure) = try focused.resolveFocus(chromium: chromium)
+        else { throw InputIssue.editor }
+        guard !secure else { throw InputIssue.secure }
+        try bind(.field(field))
+    }
+
+    private mutating func bind(_ destination: Destination) throws {
+        if let original, original != destination { throw InputIssue.focus }
+        original = destination
+    }
+
+    // WeChat 4 can report AXNoValue for a live editor. Its AXFocusedWindow is
+    // also AXMainWindow, but AXFocused on that window itself is false. Only use
+    // this opaque main surface, never a dialog, sheet or exposed control tree.
+    private func checkWeChatWindow(_ window: Element) throws {
+        guard try application.metadata(kAXFrontmostAttribute) as? Bool == true,
+            try application.metadata(kAXMainWindowAttribute) as? Element == window,
+            try window.metadata(kAXRoleAttribute) as? String == "AXWindow",
+            try window.metadata(kAXSubroleAttribute) as? String == "AXStandardWindow",
+            try window.metadata(kAXMainAttribute) as? Bool == true,
+            try window.metadata(kAXModalAttribute) as? Bool == false,
+            try window.metadata(kAXMinimizedAttribute) as? Bool == false,
+            try window.metadata(kAXDefaultButtonAttribute) == nil,
+            try window.metadata(kAXCancelButtonAttribute) == nil,
+            let children = try window.metadata(kAXChildrenAttribute) as? [Element],
+            children.count <= 4
+        else { throw InputIssue.editor }
+        let chrome = ["AXCloseButton", "AXMinimizeButton", "AXZoomButton", "AXFullScreenButton"]
+        for child in children {
+            guard try child.metadata(kAXRoleAttribute) as? String == "AXButton",
+                let subrole = try child.metadata(kAXSubroleAttribute) as? String, chrome.contains(subrole)
+            else { throw InputIssue.editor }
+        }
+    }
+}
+
 private struct FocusUnavailable: Error {}
 
 extension AXUIElement: FocusElement {
     func metadata(_ key: String) throws -> Any? {
         var value: CFTypeRef?
         let result = AXUIElementCopyAttributeValue(self, key as CFString, &value)
-        if result == .cannotComplete || result == .invalidUIElement { throw FocusUnavailable() }
-        guard result == .success, let value else { return nil }
-        if key == kAXFocusedUIElementAttribute || key == "AXEditableAncestor" {
-            guard CFGetTypeID(value) == AXUIElementGetTypeID() else { return nil }
+        if result == .noValue || result == .attributeUnsupported { return nil }
+        guard result == .success, let value else { throw FocusUnavailable() }
+        if [kAXFocusedUIElementAttribute, kAXFocusedWindowAttribute, kAXMainWindowAttribute, "AXEditableAncestor"]
+            .contains(key)
+        {
+            guard CFGetTypeID(value) == AXUIElementGetTypeID() else { throw FocusUnavailable() }
             AXUIElementSetMessagingTimeout(value as! AXUIElement, 0.08)
         }
         return value

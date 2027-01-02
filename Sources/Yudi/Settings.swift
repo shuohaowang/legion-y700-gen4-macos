@@ -130,6 +130,12 @@ struct VoicePane: View {
             } footer: {
                 Text("请与豆包的“按住说话”设置保持一致。语滴只负责发送快捷键，录音与识别由豆包完成。")
             }
+            Section {
+                Toggle("微信输入兼容模式", isOn: $model.value.weChatCompatibility)
+                    .toggleStyle(.switch)
+            } footer: {
+                Text("微信未提供焦点信息时，按键会发给当前微信主窗口。请先点一下输入框，回车可能直接发送消息。")
+            }
             HStack {
                 Spacer()
                 Button("恢复默认快捷键") { model.value.voice = Chord() }
@@ -184,7 +190,7 @@ struct SettingsView: View {
             VoicePane(model: model).tabItem { Label("语音", systemImage: "waveform") }.tag(1)
             WheelPane(model: model).tabItem { Label("快捷轮盘", systemImage: "circle.hexagongrid") }.tag(2)
         }
-        .frame(width: 530, height: [471.0, 380, 470][model.pane])
+        .frame(width: 530, height: [471.0, 470, 470][model.pane])
         .tint(.primary)
     }
 }

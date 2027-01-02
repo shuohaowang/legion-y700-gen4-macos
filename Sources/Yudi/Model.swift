@@ -80,6 +80,12 @@ struct Configuration: Codable, Equatable {
         set { savedSize = newValue == Self.defaultSize ? nil : newValue }
     }
     var scale: CGFloat { CGFloat(sizePercent) / 100 }
+    // Older preferences lack this key. Preserve the rest of the configuration on upgrade.
+    private var savedWeChatCompatibility: Bool?
+    var weChatCompatibility: Bool {
+        get { savedWeChatCompatibility ?? true }
+        set { savedWeChatCompatibility = newValue ? nil : false }
+    }
     var delay: Double = 4
     var transparency: Double = 30
     var voice = Chord()

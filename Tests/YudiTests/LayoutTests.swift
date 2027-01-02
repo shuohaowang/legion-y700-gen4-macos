@@ -59,6 +59,14 @@ final class LayoutTests: XCTestCase {
         let model = Model(defaults: defaults)
         XCTAssertEqual(model.value, legacy)
         XCTAssertEqual(model.value.sizePercent, 50)
+        XCTAssertTrue(model.value.weChatCompatibility)
+        model.value.weChatCompatibility = false
+        let optedOut = Model(defaults: defaults)
+        XCTAssertFalse(optedOut.value.weChatCompatibility)
+        XCTAssertEqual(optedOut.value.voice, legacy.voice)
+        XCTAssertEqual(optedOut.value.slots, legacy.slots)
+        model.value.weChatCompatibility = true
+        XCTAssertEqual(Model(defaults: defaults).value, legacy)
         for percent in Configuration.sizes {
             model.value.sizePercent = percent
             var restored = Model(defaults: defaults).value

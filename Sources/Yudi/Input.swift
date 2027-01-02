@@ -182,9 +182,17 @@ extension Target {
     #endif
     private let app = NSWorkspace.shared.frontmostApplication
     private let inScratch: () -> Bool
-    private var original: AXUIElement?
+    private var session: FocusSession<AXUIElement>?
     private var web = WebAccessibility()
-    init(inScratch: @escaping () -> Bool) { self.inScratch = inScratch }
+    init(weChatCompatibility: Bool = true, inScratch: @escaping () -> Bool) {
+        self.inScratch = inScratch
+        guard let app, app.processIdentifier != getpid() else { return }
+        let target = AXUIElementCreateApplication(app.processIdentifier)
+        AXUIElementSetMessagingTimeout(target, 0.085)
+        session = FocusSession(
+            application: target, bundleID: app.bundleIdentifier,
+            allowWeChat: weChatCompatibility && (try? check()) != nil)
+    }
 
     var sourceID: String { SystemAccess.currentSource }
     func selectVoice() throws {
@@ -203,9 +211,7 @@ extension Target {
     }
     func validate(editor: Bool) throws {
         try check()
-        guard let app, app.processIdentifier != getpid() else { return }
-        let target = AXUIElementCreateApplication(app.processIdentifier)
-        AXUIElementSetMessagingTimeout(target, 0.085)
+        guard let app, let target = session?.application else { return }
         if editor {
             web.prepare(
                 bundle: app.bundleURL, now: ProcessInfo.processInfo.systemUptime,
@@ -213,21 +219,7 @@ extension Target {
                 enable: { key in AXUIElementSetAttributeValue(target, key as CFString, kCFBooleanTrue) })
         }
         do {
-            guard let raw = try target.metadata(kAXFocusedUIElementAttribute) else {
-                if editor { throw InputIssue.editor }
-                return
-            }
-            let focused = raw as! AXUIElement
-            guard try focused.metadata(kAXSubroleAttribute) as? String != "AXSecureTextField",
-                try focused.metadata(kAXRoleAttribute) as? String != "AXSecureTextField"
-            else { throw InputIssue.secure }
-            if editor {
-                guard case .editor(let field, let secure) = try focused.resolveFocus(chromium: web.chromium)
-                else { throw InputIssue.editor }
-                guard !secure else { throw InputIssue.secure }
-                if let original, !CFEqual(original, field) { throw InputIssue.focus }
-                original = field
-            }
+            try session?.validate(editor: editor, chromium: web.chromium)
         } catch let error as InputIssue { throw error } catch { throw InputIssue.focus }
         try check()
     }
